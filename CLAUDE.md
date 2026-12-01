@@ -137,3 +137,18 @@ Default port: `/dev/ttyACM0`, default length: 512 × 1024. Build with `make`.
 - `read_byte(addr)` — sets address, strobes /AS low, reads PINF, deasserts /AS
 
 `/WE` is held asserted for an entire write burst; `/OE` is tied low permanently. `/AS` toggles per byte. Each strobe is 6 NOPs (375 ns) wide at 16 MHz — well within the DS1250-70's 70 ns spec even with breadboard wiring capacitance.
+
+## To do
+
+- **Fix the race between verify and reset in the write command** (found 2026-12-01). The `'W'` handler
+  writes the image, reads it back for the host's verify, then calls `relinquish_bus()` and only then
+  `pulse_reset()`. Between the two the 68030 resumes the program it was running, now against the new image. If the
+  CPU can write the NVRAM, which it can whenever its R/W is joined to the NVRAM's `/WE` (the sparky1 "R/W link"
+  for the bare-metal tests), a write from that program can land in the image after the verify, and `nvram_write`
+  still prints `Verified.`. Seen once: one byte at `0x7FFC7` (CPU `0x0107FFC7`, the bare-metal tests' stack in
+  `NVRW`) was `0x3C` instead of `0x66` after U-Boot was written back over `dynamic_bus_test`
+  (`../sparky1/tests/output/2026-11-30-open-drain-dsack/a0/NOTES.md`). Fix: assert `/RESET` while still holding
+  the bus, then `relinquish_bus()`, then hold `/RESET` for the rest of the 500 ms and release it, so the CPU never
+  runs between the verify and the reset. Check that the boot GAL still sees its 8 `/BOOT` cycles after the
+  release (the programmer makes no cycles during the reset), then test: run a bare-metal test with the R/W link
+  in, write U-Boot back, `nvram_read` and compare, several times.
